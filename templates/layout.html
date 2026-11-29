@@ -344,6 +344,36 @@
         </div>
       </footer>
     </div>
+    <script>
+      // 管理 token 简易鉴权：从 URL 查询串捕获 token 并存入 sessionStorage，
+      // 后续页内 fetch 与导航链接自动携带，避免每次手动粘贴。
+      (function () {
+        function readToken() {
+          const fromQuery = new URLSearchParams(location.search).get("token");
+          if (fromQuery) {
+            try { sessionStorage.setItem("manage_token", fromQuery); } catch (e) {}
+            return fromQuery;
+          }
+          try { return sessionStorage.getItem("manage_token") || ""; } catch (e) { return ""; }
+        }
+
+        const token = readToken();
+
+        // 返回拼接了 token 的 URL；path 可带原有查询参数。
+        window.authUrl = function (path) {
+          if (!token) return path;
+          const sep = path.indexOf("?") === -1 ? "?" : "&";
+          return path + sep + "token=" + encodeURIComponent(token);
+        };
+
+        // 重写导航中两个受保护页面的 href。
+        if (token) {
+          document.querySelectorAll('nav.site-nav a[href="/config"], nav.site-nav a[href="/alarm-records"]').forEach((a) => {
+            a.href = window.authUrl(a.getAttribute("href"));
+          });
+        }
+      })();
+    </script>
     {% block scripts %}{% endblock %}
   </body>
 </html>

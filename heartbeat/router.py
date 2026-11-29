@@ -3,6 +3,7 @@ import datetime as dt
 from flask import Flask, abort, jsonify, render_template, request
 from sqlalchemy import text
 
+from .config import MANAGE_TOKEN
 from .logging_config import logger
 from .model import (
     DEFAULT_ALARM_MAX_PER_WINDOW,
@@ -124,6 +125,48 @@ def _resolve_date_window(default_days: int, max_days: int) -> tuple[dt.date, dt.
 
 def create_app() -> Flask:
     app = Flask(__name__, template_folder="../templates")
+
+    # 受管理 token 保护的路径：/config、/alarm-records 页面及其配套管理 API。
+    # 状态总览相关路由（/、/api/status-tree、/api/services/<id>/status/* 等）保持公开。
+    _PROTECTED_EXACT = {
+        "/config",
+        "/alarm-records",
+        "/api/services",
+        "/api/alarm-records",
+        "/api/check-now",
+    }
+
+    @app.before_request
+    def require_manage_token() -> object | None:
+        path = request.path
+        protected = path in _PROTECTED_EXACT
+        # /api/services/<id>（PATCH/DELETE）受保护；但其子路径如
+        # /api/services/<id>/status/*、/failures、/children/... 属于公开状态查询。
+        if not protected and path.startswith("/api/services/"):
+            tail = path[len("/api/services/"):]
+            protected = tail.isdigit()
+        if not protected:
+            return None
+        if not MANAGE_TOKEN:
+            abort(403)
+        if request.args.get("token", "") != MANAGE_TOKEN:
+            abort(403)
+        return None
+
+    @app.errorhandler(403)
+    def forbidden(_: object) -> tuple[str, int]:
+        return (
+            "<!doctype html><meta charset='utf-8'>"
+            "<title>403 Forbidden</title>"
+            "<body style='font-family:-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;"
+            "display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;"
+            "background:#f4f6fa;color:#0f172a;text-align:center'>"
+            "<div><h1 style='font-size:2rem;margin:0 0 8px'>403</h1>"
+            "<p style='color:#64748b;margin:0 0 4px'>需要管理 token</p>"
+            "<p style='color:#94a3b8;font-size:.9rem'>请在 URL 后追加 <code>?token=你的token</code></p>"
+            "</div></body>",
+            403,
+        )
 
     @app.teardown_appcontext
     def shutdown_session(_: object) -> None:

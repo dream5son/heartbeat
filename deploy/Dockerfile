@@ -25,6 +25,7 @@ ENV HEARTBEAT_DB=sqlite:////data/heartbeat.db \
     PORT=5000 \
     START_SCHEDULER=1 \
     LOG_DIR=/app/logs \
+    HEARTBEAT_MANAGE_TOKEN= \
     GUNICORN_WORKERS=1 \
     GUNICORN_THREADS=4 \
     GUNICORN_LOG_LEVEL=info

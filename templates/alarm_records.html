@@ -242,7 +242,7 @@
     }
 
     async function loadServices() {
-      const res = await fetch('/api/services');
+      const res = await fetch(authUrl('/api/services'));
       if (!res.ok) return;
       const data = await res.json();
       const selector = document.getElementById('filter-service');
@@ -337,7 +337,7 @@
       params.set('limit', String(LIMIT));
       params.set('offset', String(offset));
 
-      const res = await fetch(`/api/alarm-records?${params.toString()}`);
+      const res = await fetch(authUrl(`/api/alarm-records?${params.toString()}`));
       if (!res.ok) {
         alert('加载报警记录失败');
         return;

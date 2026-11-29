@@ -6,6 +6,7 @@ import types
 import unittest
 
 os.environ["HEARTBEAT_DB"] = "sqlite:///:memory:"
+os.environ["HEARTBEAT_MANAGE_TOKEN"] = "test-token"
 
 heartbeat_app_module = importlib.import_module("heartbeat.app")
 from heartbeat.model import (
@@ -46,7 +47,7 @@ class HeartbeatTests(unittest.TestCase):
         client = hb.app.test_client()
 
         parent_resp = client.post(
-            "/api/services",
+            "/api/services?token=test-token",
             json={
                 "name": "gateway",
                 "heartbeat_configs": [{"heartbeat_url": "http://a/health", "success_rule": "status==200"}],
@@ -57,7 +58,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(parent_resp.get_json()["heartbeat_configs"][0]["success_rule"], "status==200")
 
         child_resp = client.post(
-            "/api/services",
+            "/api/services?token=test-token",
             json={
                 "name": "gateway-worker",
                 "parent_id": parent_id,
@@ -69,7 +70,7 @@ class HeartbeatTests(unittest.TestCase):
         )
         self.assertEqual(child_resp.status_code, 201)
 
-        list_resp = client.get("/api/services")
+        list_resp = client.get("/api/services?token=test-token")
         payload = list_resp.get_json()
         self.assertEqual(list_resp.status_code, 200)
         self.assertEqual(len(payload["services"]), 2)
@@ -77,13 +78,13 @@ class HeartbeatTests(unittest.TestCase):
     def test_delete_service_requires_leaf_and_clears_history(self) -> None:
         client = hb.app.test_client()
 
-        parent_id = client.post("/api/services", json={"name": "gateway"}).get_json()["id"]
+        parent_id = client.post("/api/services?token=test-token", json={"name": "gateway"}).get_json()["id"]
         child_id = client.post(
-            "/api/services",
+            "/api/services?token=test-token",
             json={"name": "gateway-worker", "parent_id": parent_id},
         ).get_json()["id"]
 
-        blocked = client.delete(f"/api/services/{parent_id}")
+        blocked = client.delete(f"/api/services/{parent_id}?token=test-token")
         self.assertEqual(blocked.status_code, 409)
 
         session = hb.SessionLocal()
@@ -99,10 +100,10 @@ class HeartbeatTests(unittest.TestCase):
         session.commit()
         session.close()
 
-        deleted = client.delete(f"/api/services/{child_id}")
+        deleted = client.delete(f"/api/services/{child_id}?token=test-token")
         self.assertEqual(deleted.status_code, 200)
 
-        services = client.get("/api/services").get_json()["services"]
+        services = client.get("/api/services?token=test-token").get_json()["services"]
         self.assertEqual([service["id"] for service in services], [parent_id])
 
         session = hb.SessionLocal()
@@ -241,7 +242,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertIn("服务状态日历", home_resp.get_data(as_text=True))
         self.assertIn("系统状态", home_resp.get_data(as_text=True))
 
-        config_resp = client.get("/config")
+        config_resp = client.get("/config?token=test-token")
         self.assertEqual(config_resp.status_code, 200)
         self.assertIn("服务检测配置", config_resp.get_data(as_text=True))
 
@@ -404,7 +405,7 @@ class HeartbeatTests(unittest.TestCase):
         client = hb.app.test_client()
 
         resp = client.post(
-            "/api/services",
+            "/api/services?token=test-token",
             json={
                 "name": "alarm-api",
                 "heartbeat_configs": [
@@ -429,7 +430,7 @@ class HeartbeatTests(unittest.TestCase):
         self.assertEqual(config["alarm_max_per_window"], 3)
 
         bad_resp = client.post(
-            "/api/services",
+            "/api/services?token=test-token",
             json={
                 "name": "bad-alarm",
                 "heartbeat_configs": [
@@ -601,18 +602,18 @@ class HeartbeatTests(unittest.TestCase):
         session.close()
 
         client = hb.app.test_client()
-        page_resp = client.get("/alarm-records")
+        page_resp = client.get("/alarm-records?token=test-token")
         self.assertEqual(page_resp.status_code, 200)
         self.assertIn("报警记录", page_resp.get_data(as_text=True))
 
-        api_resp = client.get(f"/api/alarm-records?service_id={service_id}")
+        api_resp = client.get(f"/api/alarm-records?service_id={service_id}&token=test-token")
         self.assertEqual(api_resp.status_code, 200)
         payload = api_resp.get_json()
         self.assertEqual(payload["total"], 1)
         self.assertEqual(payload["records"][0]["service_name"], "alarm-page")
         self.assertEqual(payload["records"][0]["send_status"], "sent")
 
-        bad_resp = client.get("/api/alarm-records?send_status=unknown")
+        bad_resp = client.get("/api/alarm-records?send_status=unknown&token=test-token")
         self.assertEqual(bad_resp.status_code, 400)
 
     def test_service_status_calendar_page_marks_unhealthy_days(self) -> None:

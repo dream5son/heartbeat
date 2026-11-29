@@ -1030,7 +1030,7 @@
     }
 
     async function loadServices() {
-      const res = await fetch('/api/services');
+      const res = await fetch(authUrl('/api/services'));
       const data = await res.json();
       servicesCache = data.services || [];
 
@@ -1051,7 +1051,7 @@
         return;
       }
 
-      const response = await fetch(`/api/services/${service.id}`, {method: 'DELETE'});
+      const response = await fetch(authUrl(`/api/services/${service.id}`), {method: 'DELETE'});
       if (!response.ok) {
         const err = await response.text();
         alert('删除失败: ' + err);
@@ -1129,7 +1129,7 @@
         payload.enabled = true;
       }
 
-      const url = editingServiceId ? `/api/services/${editingServiceId}` : '/api/services';
+      const url = editingServiceId ? authUrl(`/api/services/${editingServiceId}`) : authUrl('/api/services');
       const method = editingServiceId ? 'PATCH' : 'POST';
 
       const response = await fetch(url, {

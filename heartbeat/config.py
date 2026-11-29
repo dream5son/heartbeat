@@ -19,6 +19,10 @@ START_SCHEDULER = os.getenv("START_SCHEDULER", "1") == "1"
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 LOG_DIR = os.getenv("LOG_DIR", "logs")
 
+# 管理页 token：/config、/alarm-records 及配套管理 API 需在查询字符串携带 ?token=xxx。
+# 留空时所有受保护路由一律返回 403（fail-closed）。
+MANAGE_TOKEN = os.getenv("HEARTBEAT_MANAGE_TOKEN", "")
+
 SMTP_HOST = os.getenv("SMTP_HOST", "")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
