@@ -225,3 +225,6 @@ __marimo__/
 .trae
 .screenshots
 .joycode
+
+# Deploy secrets
+deploy/config.env
