@@ -4,7 +4,9 @@ import time
 from dotenv import load_dotenv
 
 
-load_dotenv()
+# override=True：容器镜像层可能已注入同名空 ENV（如 HEARTBEAT_MANAGE_TOKEN=），
+# 必须让挂载的 /app/.env 覆盖它，否则 fail-closed 会把受保护路由全锁成 403。
+load_dotenv(override=True)
 
 # 所有时间统一按本地时区处理；默认东八区，可通过 HEARTBEAT_TZ 或 TZ 覆盖。
 TIMEZONE = os.getenv("HEARTBEAT_TZ") or os.getenv("TZ") or "Asia/Shanghai"
