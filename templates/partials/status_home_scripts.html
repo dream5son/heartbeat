@@ -1,0 +1,531 @@
+<script>
+  const rootsEl = document.getElementById('roots');
+  const metaEl = document.getElementById('meta');
+  const summaryEl = document.getElementById('summary');
+  const rangeTextEl = document.getElementById('range-text');
+  const rangePrevBtnEl = document.getElementById('range-prev-btn');
+  const rangeNextBtnEl = document.getElementById('range-next-btn');
+
+  const RANGE_WINDOW_DAYS = 128;
+  const RECENT_HOURS = 3;
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  const STATUS_META = {
+    healthy: { label: '正常', className: 'healthy' },
+    unhealthy: { label: '异常', className: 'unhealthy' },
+    partial: { label: '部分异常', className: 'partial' },
+    unknown: { label: '未知', className: 'unknown' }
+  };
+
+  function statusClass(status) {
+    return STATUS_META[status]?.className || 'unknown';
+  }
+
+  function statusText(status) {
+    return STATUS_META[status]?.label || '未知';
+  }
+
+  function nodeStatus(node) {
+    return node?.status || 'unknown';
+  }
+
+  function statusDot(status) {
+    return `<span class="dot ${statusClass(status)}"></span>`;
+  }
+
+  function formatStamp(value, short = false) {
+    if (!value) return '';
+    const normalized = String(value).replace('T', ' ');
+    return short ? normalized.slice(5, 19) : normalized.slice(0, 19);
+  }
+
+  function failureHintText(hint) {
+    if (!hint) return '暂无失败记录';
+    return `最近失败：${formatStamp(hint.check_time)} · ${hint.summary}`;
+  }
+
+  function failureMetaHtml(hint) {
+    if (!hint) {
+      return '<span class="meta-item">近期无失败</span>';
+    }
+    return `
+      <span class="meta-item is-failure" title="${escapeHtml(failureHintText(hint))}">
+        ${statusDot('unhealthy')}
+        最近失败 ${formatStamp(hint.check_time, true)}
+      </span>
+    `;
+  }
+
+  function normalizeDate(date) {
+    return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+  }
+
+  function addDays(date, offset) {
+    const next = new Date(date);
+    next.setDate(next.getDate() + offset);
+    return normalizeDate(next);
+  }
+
+  function formatDate(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function formatClock(date) {
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function dayDiff(start, end) {
+    return Math.floor((normalizeDate(end).getTime() - normalizeDate(start).getTime()) / DAY_MS);
+  }
+
+  function getToday() {
+    return normalizeDate(new Date());
+  }
+
+  let rangeEndDate = getToday();
+  let rangeStartDate = addDays(rangeEndDate, -(RANGE_WINDOW_DAYS - 1));
+
+  function updateRangeButtons() {
+    if (!rangePrevBtnEl || !rangeNextBtnEl) return;
+    rangePrevBtnEl.disabled = false;
+    rangeNextBtnEl.disabled = rangeEndDate.getTime() >= getToday().getTime();
+  }
+
+  function refreshRangeText() {
+    if (!rangeTextEl) return;
+    rangeTextEl.textContent = `${formatDate(rangeStartDate)} – ${formatDate(rangeEndDate)}`;
+    updateRangeButtons();
+  }
+
+  function shiftRangeByWindow(step) {
+    const offset = RANGE_WINDOW_DAYS * step;
+    if (step > 0) {
+      const maxForwardDays = dayDiff(rangeEndDate, getToday());
+      if (maxForwardDays <= 0) {
+        return false;
+      }
+      const forwardDays = Math.min(offset, maxForwardDays);
+      rangeStartDate = addDays(rangeStartDate, forwardDays);
+      rangeEndDate = addDays(rangeEndDate, forwardDays);
+      return true;
+    }
+
+    rangeStartDate = addDays(rangeStartDate, offset);
+    rangeEndDate = addDays(rangeEndDate, offset);
+    return true;
+  }
+
+  function initRangePicker() {
+    if (!rangePrevBtnEl || !rangeNextBtnEl) return;
+
+    rangePrevBtnEl.addEventListener('click', () => {
+      if (!shiftRangeByWindow(-1)) return;
+      refreshRangeText();
+      void loadStatus();
+    });
+
+    rangeNextBtnEl.addEventListener('click', () => {
+      if (!shiftRangeByWindow(1)) return;
+      refreshRangeText();
+      void loadStatus();
+    });
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+  }
+
+  function renderTimeline(statuses, options) {
+    const palette = {
+      healthy: '#22c55e',
+      unhealthy: '#ef4444',
+      partial: '#fbbf24',
+      unknown: '#cbd5e1'
+    };
+    const cells = Array.isArray(statuses) ? statuses : [];
+    const displayCells = cells.length ? cells : Array(options.defaultCount).fill('unknown');
+    const width = displayCells.length * options.cellWidth + Math.max(0, displayCells.length - 1) * options.gap;
+
+    const rects = displayCells.map((item, index) => {
+      const status = typeof item === 'string' ? item : item.status;
+      const color = palette[status] || palette.unknown;
+      const x = index * (options.cellWidth + options.gap);
+      const attrs = options.tooltipText ? (() => {
+        const text = options.tooltipText(item, index);
+        return text ? ` data-tooltip="${escapeHtml(text)}"` : '';
+      })() : '';
+      return `<rect x="${x}" y="0" width="${options.cellWidth}" height="${options.height}" rx="2" fill="${color}" opacity="${status === 'healthy' ? 0.92 : 1}"${attrs}></rect>`;
+    }).join('');
+
+    return `
+      <svg class="${options.className}" width="${width}" height="${options.height}" viewBox="0 0 ${width} ${options.height}" aria-label="${options.ariaLabel}">
+        ${rects}
+      </svg>
+    `;
+  }
+
+  function dailyTooltipText(item) {
+    if (!item || !item.date) return '';
+    if (item.status === 'healthy') {
+      return `${item.date}：系统状态正常`;
+    }
+    if (item.status === 'unknown') {
+      return `${item.date}：暂无检测数据`;
+    }
+
+    const healthyCount = Number(item.healthy_count || 0);
+    const unhealthyCount = Number(item.unhealthy_count || 0);
+    const unknownCount = Number(item.unknown_count || 0);
+
+    if (unhealthyCount > 0 && healthyCount === 0 && unknownCount === 0) {
+      return `${item.date}：所有时段不可用`;
+    }
+    if (unhealthyCount > 0) {
+      const times = Array.isArray(item.failure_times) ? item.failure_times.slice(0, 12) : [];
+      const suffix = Array.isArray(item.failure_times) && item.failure_times.length > 12 ? '…' : '';
+      const text = times.length ? `${times.map((t) => `${t}失败`).join('，')}${suffix}` : '部分时段失败';
+      return `${item.date}：${text}`;
+    }
+    return `${item.date}：系统状态正常`;
+  }
+
+  function renderDailyTimeline(days) {
+    return renderTimeline(days, {
+      className: 'daily-timeline',
+      ariaLabel: `${formatDate(rangeStartDate)} 至 ${formatDate(rangeEndDate)} 按天趋势`,
+      defaultCount: RANGE_WINDOW_DAYS,
+      cellWidth: 6,
+      gap: 2,
+      height: 20,
+      tooltipText: dailyTooltipText
+    });
+  }
+
+  function renderMinuteTimeline(statuses) {
+    const cells = Array.isArray(statuses) ? statuses : [];
+    const count = cells.length || RECENT_HOURS * 60;
+    const end = new Date();
+    const startMs = end.getTime() - (count - 1) * 60 * 1000;
+    return renderTimeline(cells, {
+      className: 'minute-timeline',
+      ariaLabel: `最近 ${RECENT_HOURS} 小时每分钟趋势`,
+      defaultCount: RECENT_HOURS * 60,
+      cellWidth: 4,
+      gap: 2,
+      height: 16,
+      tooltipText: (item, index) => {
+        const status = typeof item === 'string' ? item : item?.status;
+        return `${formatClock(new Date(startMs + index * 60 * 1000))} · ${statusText(status)}`;
+      }
+    });
+  }
+
+  function renderServiceSummary(node) {
+    const service = node.service || {};
+    const calendarLink = `/services/${service.id}/service-status-calendar`;
+    const status = nodeStatus(node);
+    return `
+      <div class="service-top">
+        <div class="service-ident">
+          <a class="service-name" href="${calendarLink}" title="查看 ${escapeHtml(service.name || '未命名服务')} 的服务状态日历">${escapeHtml(service.name || '未命名服务')}</a>
+          <a class="icon-link" href="${calendarLink}" title="查看服务状态日历" aria-label="查看 ${escapeHtml(service.name || '未命名服务')} 的服务状态日历">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </a>
+        </div>
+        <span class="status-badge ${statusClass(status)}">${statusText(status)}</span>
+      </div>
+      <p class="service-meta">
+        <span class="meta-item">最近检测 ${node.last_check_time ? formatStamp(node.last_check_time) : '暂无'}</span>
+        <span class="meta-divider" aria-hidden="true"></span>
+        ${failureMetaHtml(node.failure_hint)}
+      </p>
+    `;
+  }
+
+  function renderMinuteBlock(node) {
+    return `
+      <div class="trend-block">
+        <div class="trend-block-head">
+          <span class="trend-block-title">分钟数据</span>
+          <span class="trend-block-hint">最近 ${RECENT_HOURS} 小时 · 每分钟</span>
+        </div>
+        <div class="timeline">${renderMinuteTimeline(node._recentHours || [])}</div>
+      </div>
+    `;
+  }
+
+  function renderDailyBlock(node) {
+    return `
+      <div class="trend-block">
+        <div class="trend-block-head">
+          <span class="trend-block-title">按天数据</span>
+          <span class="trend-block-hint">${formatDate(rangeStartDate)} – ${formatDate(rangeEndDate)} · 按天</span>
+        </div>
+        <div class="timeline">${renderDailyTimeline(node._daily || [])}</div>
+      </div>
+    `;
+  }
+
+  function renderChildRow(child) {
+    const service = child.service || {};
+    const status = nodeStatus(child);
+    const calendarLink = `/services/${service.id}/service-status-calendar`;
+    const hint = child.failure_hint ? failureHintText(child.failure_hint) : '暂无失败记录';
+    const hintLabel = child.failure_hint ? `最近失败 ${formatStamp(child.failure_hint.check_time, true)}` : '暂无失败记录';
+    return `
+      <div class="child-row">
+        ${statusDot(status)}
+        <a class="child-name" href="${calendarLink}" title="查看服务状态日历">${escapeHtml(service.name || '未命名服务')}</a>
+        <span class="child-hint" title="${escapeHtml(hint)}">${escapeHtml(hintLabel)}</span>
+        <span class="status-badge ${statusClass(status)}">${statusText(status)}</span>
+      </div>
+    `;
+  }
+
+  function renderRootCard(root) {
+    const children = root.children || [];
+    const childrenHtml = children.length
+      ? `
+        <div class="children-block">
+          <div class="children-head">子服务<span class="children-count">${children.length}</span></div>
+          ${children.map(renderChildRow).join('')}
+        </div>
+      `
+      : '';
+    return `
+      <article class="service-card">
+        ${renderServiceSummary(root)}
+        <div class="service-trends">
+          ${renderMinuteBlock(root)}
+          ${renderDailyBlock(root)}
+        </div>
+        ${childrenHtml}
+      </article>
+    `;
+  }
+
+  function classifyServices(roots) {
+    return roots.map((root) => ({
+      root,
+      name: root.service?.name || '未命名服务',
+      status: nodeStatus(root)
+    }));
+  }
+
+  function renderSummary(roots) {
+    const services = classifyServices(roots);
+    const total = services.length;
+    const healthy = services.filter((item) => item.status === 'healthy');
+    const failed = services.filter((item) => item.status === 'unhealthy' || item.status === 'partial');
+    const unknown = services.filter((item) => item.status === 'unknown');
+
+    let title = '状态待确认';
+    let detail = '暂无可用的服务状态数据，请稍后再试。';
+    let icon = '?';
+    let tone = 'neutral';
+
+    if (!total) {
+      title = '暂无监控数据';
+      detail = '请先到 “管理配置” 中新增服务。';
+      icon = '!';
+    } else if (healthy.length === total) {
+      title = '一切正常';
+      detail = `所有 ${total} 个服务均运行正常。`;
+      icon = '✓';
+      tone = 'healthy';
+    } else if (healthy.length === 0 && failed.length > 0) {
+      title = '全部失败';
+      detail = `所有 ${total} 个服务当前均不可用，请尽快排查。`;
+      icon = '✕';
+      tone = 'critical';
+    } else if (failed.length > 0) {
+      const okNames = healthy.map((item) => item.name).join('、');
+      const badNames = failed.map((item) => item.name).join('、');
+      const unknownText = unknown.length
+        ? ` 待确认：${unknown.map((item) => item.name).join('、')}。`
+        : '';
+      title = '部分失败';
+      detail = `正常：${okNames || '无'}；失败：${badNames || '无'}。${unknownText}`;
+      icon = '!';
+      tone = 'warning';
+    } else {
+      title = '部分服务待确认';
+      detail = `${healthy.length} 个服务正常，${unknown.length} 个服务暂无数据。`;
+    }
+
+    const childCount = roots.reduce((sum, root) => sum + ((root.children || []).length), 0);
+    const countChip = total ? `${total} 个服务${childCount ? ` · ${childCount} 个子服务` : ''}` : '等待配置';
+    const serviceChips = services.map((item) => `
+      <span class="summary-service">
+        ${statusDot(item.status)}
+        ${escapeHtml(item.name)}
+        <span class="summary-service-state">${statusText(item.status)}</span>
+      </span>
+    `).join('');
+
+    summaryEl.className = `summary-card is-${tone}`;
+    summaryEl.innerHTML = `
+      <div class="summary-head">
+        <span class="summary-icon" aria-hidden="true">${icon}</span>
+        <div class="summary-copy">
+          <h2 class="summary-title">${title}</h2>
+          <p class="summary-subtitle">${escapeHtml(detail)}</p>
+        </div>
+        <span class="summary-chip">${escapeHtml(countChip)}</span>
+      </div>
+      ${serviceChips ? `<div class="summary-services">${serviceChips}</div>` : ''}
+    `;
+  }
+
+  function renderRoots(roots) {
+    rootsEl.innerHTML = '';
+    if (!roots.length) {
+      rootsEl.innerHTML = `
+        <div class="empty-state">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12h4l2.5-6 4 12 2.5-6h5"></path>
+          </svg>
+          <strong>还没有配置任何服务</strong>
+          <span>请先到 “管理配置” 中新增服务。</span>
+        </div>
+      `;
+      return;
+    }
+    rootsEl.innerHTML = roots.map(renderRootCard).join('');
+  }
+
+  function scrollTimelinesToLatest() {
+    window.requestAnimationFrame(() => {
+      document.querySelectorAll('.timeline').forEach((timeline) => {
+        if (!(timeline instanceof HTMLElement)) return;
+        timeline.scrollLeft = timeline.scrollWidth;
+      });
+    });
+  }
+
+  async function fetchRecentHours(serviceId, hours = RECENT_HOURS) {
+    const res = await fetch(`/api/services/${serviceId}/status/recent-hours?hours=${hours}`);
+    if (!res.ok) {
+      return Array(hours * 60).fill('unknown');
+    }
+    const data = await res.json();
+    const statuses = Array.isArray(data.status) ? data.status : [];
+    return statuses.length ? statuses : Array(hours * 60).fill('unknown');
+  }
+
+  async function fetchRecentDailyDetail(serviceId, startDate, endDate) {
+    const query = new URLSearchParams({
+      start_date: formatDate(startDate),
+      end_date: formatDate(endDate),
+    });
+    const res = await fetch(`/api/services/${serviceId}/status/recent-daily-detail?${query.toString()}`);
+    if (!res.ok) {
+      return [];
+    }
+    const data = await res.json();
+    return Array.isArray(data.days) ? data.days : [];
+  }
+
+  let tooltipEl = null;
+
+  function ensureTooltip() {
+    if (tooltipEl) return tooltipEl;
+    tooltipEl = document.createElement('div');
+    tooltipEl.className = 'timeline-tooltip';
+    document.body.appendChild(tooltipEl);
+    return tooltipEl;
+  }
+
+  function hideTooltip() {
+    const tip = ensureTooltip();
+    tip.classList.remove('visible');
+  }
+
+  function showTooltip(content, x, y) {
+    const tip = ensureTooltip();
+    tip.textContent = content;
+    tip.style.left = `${x + 12}px`;
+    tip.style.top = `${y + 12}px`;
+    tip.classList.add('visible');
+  }
+
+  function bindTimelineTooltip() {
+    document.addEventListener('pointermove', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('rect[data-tooltip]') : null;
+      if (!target) {
+        hideTooltip();
+        return;
+      }
+      const tooltip = target.getAttribute('data-tooltip');
+      if (!tooltip) {
+        hideTooltip();
+        return;
+      }
+      showTooltip(tooltip, event.clientX, event.clientY);
+    });
+
+    document.addEventListener('pointerout', (event) => {
+      if (!(event.relatedTarget instanceof Element)) {
+        hideTooltip();
+      }
+    });
+  }
+
+  async function loadStatus() {
+    const res = await fetch('/api/status-tree');
+    if (!res.ok) {
+      metaEl.textContent = '状态加载失败';
+      summaryEl.className = 'summary-card is-critical';
+      summaryEl.innerHTML = `
+        <div class="summary-head">
+          <span class="summary-icon" aria-hidden="true">!</span>
+          <div class="summary-copy">
+            <h2 class="summary-title">状态加载失败</h2>
+            <p class="summary-subtitle">请刷新页面或检查后端状态。</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const data = await res.json();
+    const roots = data.roots || [];
+    metaEl.textContent = `最近刷新 ${formatStamp(data.generated_at) || '未知'} · 每 20 秒自动更新`;
+
+    const enrichedRoots = await Promise.all(
+      roots.map(async (root) => {
+        const [rootDaily, rootRecentHours] = await Promise.all([
+          fetchRecentDailyDetail(root.service.id, rangeStartDate, rangeEndDate),
+          fetchRecentHours(root.service.id, RECENT_HOURS),
+        ]);
+        return { ...root, _daily: rootDaily, _recentHours: rootRecentHours };
+      })
+    );
+
+    renderSummary(enrichedRoots);
+    renderRoots(enrichedRoots);
+    scrollTimelinesToLatest();
+  }
+
+  loadStatus();
+  refreshRangeText();
+  initRangePicker();
+  bindTimelineTooltip();
+  setInterval(() => {
+    if (document.hidden) return;
+    void loadStatus();
+  }, 20000);
+</script>
